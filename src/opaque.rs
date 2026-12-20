@@ -409,7 +409,7 @@ impl<CS: CipherSuite> ServerRegistration<CS> {
         key_material: Array<u8, <OprfGroup<CS> as voprf::Group>::ScalarLen>,
         message: RegistrationRequest<CS>,
     ) -> Result<ServerRegistrationStartResult<CS>, ProtocolError> {
-        let oprf_key = oprf_key_from_key_material::<CS>(key_material)?;
+        let oprf_key = Zeroizing::new(oprf_key_from_key_material::<CS>(key_material)?);
 
         let server = voprf::OprfServer::new_with_key(&oprf_key)?;
         let evaluation_element = server.blind_evaluate(&message.blinded_element);
@@ -420,7 +420,7 @@ impl<CS: CipherSuite> ServerRegistration<CS> {
                 server_s_pk: server_setup.keypair().public().clone(),
             },
             #[cfg(test)]
-            oprf_key,
+            oprf_key: (*oprf_key).clone(),
         })
     }
 
@@ -683,7 +683,7 @@ impl<CS: CipherSuite> ServerLogin<CS> {
             serialized_server_s_pk.clone(),
         )?;
 
-        let oprf_key = oprf_key_from_key_material::<CS>(key_material)?;
+        let oprf_key = Zeroizing::new(oprf_key_from_key_material::<CS>(key_material)?);
         let server = voprf::OprfServer::new_with_key(&oprf_key).map_err(ProtocolError::from)?;
         let evaluation_element = server.blind_evaluate(&credential_request.blinded_element);
 
@@ -709,7 +709,7 @@ impl<CS: CipherSuite> ServerLogin<CS> {
             masking_nonce: Zeroizing::new(masking_nonce),
             masked_response,
             #[cfg(test)]
-            oprf_key: Zeroizing::new(oprf_key),
+            oprf_key,
             ke2_builder,
         })
     }
@@ -1010,7 +1010,8 @@ fn get_password_derived_key<CS: CipherSuite>(
     evaluation_element: voprf::EvaluationElement<CS::OprfCs>,
     ksf: Option<&CS::Ksf>,
 ) -> Result<(Zeroizing<Output<OprfHash<CS>>>, Hkdf<OprfHash<CS>>), ProtocolError> {
-    // Both values allow an offline dictionary attack on the password, so they are wiped on drop.
+    // Both values allow an offline dictionary attack on the password, so they
+    // are wiped on drop.
     let oprf_output = Zeroizing::new(oprf_client.finalize(input, &evaluation_element)?);
 
     let hardened_output = Zeroizing::new(
@@ -1025,7 +1026,8 @@ fn get_password_derived_key<CS: CipherSuite>(
     let mut hkdf = HkdfExtract::<OprfHash<CS>>::new(None);
     hkdf.input_ikm(&oprf_output);
     hkdf.input_ikm(&hardened_output);
-    // The PRK (`randomized_pwd`) is wiped on drop; `Hkdf` itself has no zeroization.
+    // The PRK (`randomized_pwd`) is wiped on drop; `Hkdf` itself has no
+    // zeroization.
     let (randomized_pwd, hasher) = hkdf.finalize();
     Ok((Zeroizing::new(randomized_pwd), hasher))
 }
